@@ -30,6 +30,8 @@ let history = load("history", []);
 if (!Array.isArray(history)) history = [];
 let game = load("game", null);
 let selected = -1;
+// the last cell the player was on: arrow keys carry on from it after a placed number clears the selection
+let cursor = 40;
 let notesMode = false;
 // long-press a number to lock it: every empty cell you tap gets that number
 let lockedDigit = 0;
@@ -456,6 +458,7 @@ function setLock(d) {
 
 function select(i) {
     selected = i;
+    if (i >= 0) cursor = i;
     if (hintFocus && i !== hintFocus.cell) hintFocus = null;
     renderBoard();
 }
@@ -666,6 +669,10 @@ function place(i, d, fromHint = false) {
     if (done.length && !fromHint) gained += done.length * base * 2;
     g.score += gained;
 
+    // the number is in: let go of the cell, so its highlight (and its row, column, box and
+    // same-number tints) doesn't linger until another cell is tapped. A wrong number keeps
+    // the cell selected (above), so it can be fixed straight away.
+    if (selected === i) selected = -1;
     renderAll();
     animate(cells[i], fromHint ? "hinted" : "pop");
     if (gained) {
@@ -1076,7 +1083,7 @@ document.addEventListener("keydown", (e) => {
     if (k in moves) {
         e.preventDefault();
         if (game.paused) return;
-        if (selected < 0) return select(40);
+        if (selected < 0) return select(cursor);
         const r = E.rowOf(selected);
         const c = E.colOf(selected);
         const nr = (r + (k === "ArrowUp" ? 8 : k === "ArrowDown" ? 1 : 0)) % 9;
