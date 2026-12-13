@@ -765,6 +765,9 @@ function undo() {
 
 function hint() {
     if (!game || game.won || game.lost || game.paused) return;
+    // the same step is still up (no move since): replay its explanation instead of spending
+    // another hint on it
+    if (hintFocus && hintFocus.cell >= 0 && hintFocus.kind !== "wrong") return playHint(hintFocus);
     if (game.hints <= 0) {
         animate($("#t-hint"), "nudge");
         return toast(t("no-hints"));
@@ -774,13 +777,13 @@ function hint() {
     // nothing to add and no logical step: don't spend a hint on it
     if (h.kind === "notes" && !h.fill) return toast(h.text);
     spendHint(h);
-    setFocus(h);
-    if (h.cell >= 0) animate(cells[h.cell], "hl-pulse");
+    const wait = setFocus(h);
 
     // The app can explain the hint in its own sheet and let the player choose
     // to see the cell or place the number. In a browser this does nothing.
     const actions = {
         place: () => placeHint(h),
+        replay: () => playHint(hintFocus),
         show: () => {
             if (h.cell < 0) return;
             selected = h.cell;
@@ -792,8 +795,13 @@ function hint() {
     const info = { ...shown, left: game.hints, total: HINTS_PER_GAME };
     if (nativeHook("hint", info, actions) === true) return;
 
-    placeHint(h);
+    // In a browser the number goes in once the explanation has played on the board. A move made
+    // meanwhile clears the focus, and then the number is left alone.
+    const shownAs = hintFocus;
     toast(h.text);
+    setTimeout(() => {
+        if (hintFocus === shownAs && !game.paused) placeHint(h);
+    }, wait);
 }
 
 // Works out the next hint without changing anything:
@@ -855,11 +863,58 @@ function setFocus(h) {
         digit: h.digit,
         kind: h.kind,
         hidden: typeof h.unit === "number",
+        unit: typeof h.unit === "number" ? h.unit : -1,
         blockers,
         region,
         marks: h.marks || E.pencilMarks(known),
     };
     renderBoard();
+    return playHint(hintFocus);
+}
+
+// Plays the explanation of the current hint. The target's row, column and box are swept in turn
+// (a hidden single: its one unit), then the cells that have lost the digit fade and the cells that
+// decide it light up one at a time, then, for a naked single, the target's ruled-out notes fall
+// away and the target pulses. animate() skips all of it when the device asks for reduced motion.
+const SWEEP_MS = 45, REASON_MS = 170, NOTE_MS = 90;
+function playHint(f) {
+    if (reduceMotion.matches || !f || f.cell < 0 || f.kind === "wrong" || f.kind === "notes") return 0;
+    const tgt = cells[f.cell];
+    const units = f.unit >= 0
+        ? [E.UNITS[f.unit]]
+        : [E.UNITS[E.rowOf(f.cell)], E.UNITS[9 + E.colOf(f.cell)], E.UNITS[18 + E.boxOf(f.cell)]];
+    const seen = new Uint8Array(81);
+    seen[f.cell] = 1;
+    const lost = [], reasons = [];
+    let k = 0;
+    for (const u of units)
+        for (const i of u) {
+            if (seen[i]) continue;
+            seen[i] = 1;
+            animate(cells[i], "hint-sweep", k * SWEEP_MS);
+            if (f.region[i]) lost.push(i);
+            if (f.blockers[i]) reasons.push(i);
+            k++;
+        }
+    let t = k * SWEEP_MS + 100;
+    lost.forEach((i, n) => animate(cells[i], "hint-lost", t + n * REASON_MS));
+    t += lost.length * REASON_MS;
+    reasons.forEach((i, n) => animate(cells[i], "hint-reason", t + n * REASON_MS));
+    t += reasons.length * REASON_MS;
+    let struck = 0;
+    for (let d = 1; d <= 9; d++) {
+        const el = tgt._notes.children[d - 1];
+        if (!el.classList.contains("hl-elim")) continue;
+        strikeNote(el, t + struck * NOTE_MS);
+        struck++;
+    }
+    t += struck * NOTE_MS;
+    animate(tgt, "hl-pulse", t);
+    return t + 500;
+}
+function strikeNote(el, delay) {
+    el.style.animation = `note-out 0.4s var(--ease) ${delay}ms both`;
+    el.addEventListener("animationend", () => (el.style.animation = ""), { once: true });
 }
 function clearFocus() {
     if (!hintFocus) return;

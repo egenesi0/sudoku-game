@@ -516,6 +516,15 @@ html[data-platform] .cell.hl-target .v, html[data-platform] .cell.hl-num .v { co
 @keyframes hl-pulse { 0% { transform: scale(1); } 40% { transform: scale(1.06); } 100% { transform: none; } }
 .cell.hl-pulse { animation: hl-pulse 0.5s var(--ease); }
 @media (prefers-reduced-motion: reduce) { .cell.hl-pulse { animation: none; } }
+/* Hint replay (game.js playHint): the unit is swept, the cells that matter light up in turn, then the target */
+@keyframes hint-sweep { 0%, 100% { box-shadow: inset 0 0 0 0 transparent; } 40% { box-shadow: inset 0 0 0 40px var(--gold-lo); } }
+@keyframes hint-lost { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+@keyframes hint-reason { 0%, 100% { box-shadow: inset 0 0 0 0 transparent; transform: none; } 50% { box-shadow: inset 0 0 0 2px var(--gold); transform: scale(1.04); } }
+@keyframes note-out { 0% { opacity: 1; transform: scale(1.35); } 100% { opacity: 0.55; transform: none; } }
+.cell.hint-sweep { animation: hint-sweep 0.4s var(--ease); }
+.cell.hint-lost { animation: hint-lost 0.5s var(--ease); }
+.cell.hint-reason { animation: hint-reason 0.5s var(--ease); }
+@media (prefers-reduced-motion: reduce) { .cell.hint-sweep, .cell.hint-lost, .cell.hint-reason { animation: none; } }
 .cell.wrong.selected { background-color: color-mix(in srgb, var(--warn) 26%, transparent); }
 @media (hover: hover) {
     .cell:hover:not(.selected) { background-color: var(--accent-md); }
