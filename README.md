@@ -130,3 +130,7 @@ Se ti piace questo progetto e desideri supportarmi:
 ---
 
 **Enjoy your Sudoku experience! 🎮**
+
+## Development
+
+[Claude](https://claude.ai), Anthropic's AI assistant, is used to assist in the development of this project.
