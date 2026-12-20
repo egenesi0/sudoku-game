@@ -586,6 +586,9 @@ function snapshot(list, i) {
     if (!list.some((s) => s.i === i)) list.push({ i, v: game.values[i], n: game.notes[i] });
 }
 
+// A history entry is the list of cell snapshots [{ i, v, n }] a move changed. A move that
+// scored is saved as { c: snapshots, pts, sc: [cells it marked scored] } instead, so undo can
+// take the points back. Older saves only have plain lists: those undo as before.
 function pushHistory(changes) {
     game.history.push(changes);
     if (game.history.length > 300) game.history.shift();
@@ -659,7 +662,8 @@ function place(i, d, fromHint = false) {
 
     const base = E.LEVELS[g.level].base;
     let gained = 0;
-    if (correct && !g.scored[i]) {
+    const newlyScored = correct && !g.scored[i];
+    if (newlyScored) {
         g.scored[i] = 1;
         if (!fromHint) gained += base;
     }
@@ -668,6 +672,8 @@ function place(i, d, fromHint = false) {
     const done = correct ? completedUnits(i) : [];
     if (done.length && !fromHint) gained += done.length * base * 2;
     g.score += gained;
+    // remember what this move earned, so undoing it takes exactly that back
+    if (newlyScored || gained) g.history[g.history.length - 1] = { c: changes, pts: gained, sc: newlyScored ? [i] : [] };
 
     // the number is in: let go of the cell, so its highlight (and its row, column, box and
     // same-number tints) doesn't linger until another cell is tapped. A wrong number keeps
@@ -750,15 +756,21 @@ function erase() {
 function undo() {
     if (!game || game.won || game.lost || game.paused) return;
     hintFocus = null;
-    const changes = game.history.pop();
-    if (!changes) return;
+    const entry = game.history.pop();
+    if (!entry) return;
+    const changes = Array.isArray(entry) ? entry : entry.c;
     for (const s of changes) {
         game.values[s.i] = s.v;
         game.notes[s.i] = s.n;
     }
+    // a move that scored gives its points back, and its cell can score again when refilled
+    const pts = Array.isArray(entry) ? 0 : entry.pts || 0;
+    if (!Array.isArray(entry)) for (const j of entry.sc || []) game.scored[j] = 0;
+    if (pts) game.score = Math.max(0, game.score - pts);
     selected = changes[0].i;
     sfx.tap();
     renderAll();
+    if (pts) animate($("#hud-score"), "bump");
     animate(cells[selected], "fade");
     saveGame();
 }
