@@ -16,6 +16,8 @@ const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 
 const MAX_MISTAKES = 3;
 const HINTS_PER_GAME = 3;
+// in the app only: extra hints for a rewarded video once the free ones are used up
+const AD_HINTS_PER_GAME = 3;
 // a finish under this many seconds earns a time bonus
 const PAR_TIME = { easy: 480, medium: 720, hard: 1080, expert: 1500, master: 2100, extreme: 2700 };
 // level of each daily puzzle by weekday (0 = Sunday)
@@ -44,6 +46,7 @@ let statsTab = "easy";
 
 for (const lv of E.LEVEL_NAMES) stats[lv] = { ...emptyStats(), ...(stats[lv] || {}) };
 if (game && (!Array.isArray(game.values) || game.values.length !== 81)) game = null;
+if (game && !game.relaxed && isRelaxed()) game.relaxed = true;
 
 // -------------------------------------------
 // Helpers
@@ -262,9 +265,12 @@ function newGame(level, { mode = "classic", date = null } = {}) {
         history: [],
         mistakes: 0,
         hints: HINTS_PER_GAME,
+        adHints: 0,
+        adContinues: 0,
         time: 0,
         score: 0,
         second: false,
+        relaxed: isRelaxed(),
         paused: false,
         lost: false,
         won: false,
@@ -279,6 +285,12 @@ function newGame(level, { mode = "classic", date = null } = {}) {
     go("play");
 }
 
+// A game is "relaxed" once it has been played, at any point, with the number check or the
+// mistake limit turned off. It stays relaxed (saved with the game); nothing else changes here.
+function isRelaxed() {
+    return !settings.autoCheck || !settings.mistakeLimit;
+}
+
 function restartGame() {
     hintFocus = null;
     if (!game) return;
@@ -288,10 +300,13 @@ function restartGame() {
         history: [],
         mistakes: 0,
         hints: HINTS_PER_GAME,
+        adHints: 0,
+        adContinues: 0,
         time: 0,
         score: 0,
         scored: new Array(81).fill(0),
         second: false,
+        relaxed: isRelaxed(),
         lost: false,
         paused: false,
     });
@@ -782,6 +797,10 @@ function hint() {
     if (hintFocus && hintFocus.cell >= 0 && hintFocus.kind !== "wrong") return playHint(hintFocus);
     if (game.hints <= 0) {
         animate($("#t-hint"), "nudge");
+        if (adsAvailable() && (game.adHints || 0) < AD_HINTS_PER_GAME) {
+            const left = AD_HINTS_PER_GAME - (game.adHints || 0);
+            return confirmBox(t("ad-hint-ask", { n: left }), t("ad-watch"), watchForHint);
+        }
         return toast(t("no-hints"));
     }
     const h = findHint();
@@ -814,6 +833,53 @@ function hint() {
     setTimeout(() => {
         if (hintFocus === shownAs && !game.paused) placeHint(h);
     }, wait);
+}
+
+// -------------------------------------------
+// Rewarded videos (the Android app only)
+// -------------------------------------------
+// The app can define window.sudokuHost.rewarded = { available(), show(kind) }, where
+// show(kind) plays an optional video and resolves true once the player has earned the
+// reward (kind "hint" | "continue"). The website never defines it, so there it is
+// ad-free and everything below stays unused.
+function rewarded() {
+    const r = window.sudokuHost && window.sudokuHost.rewarded;
+    return r && typeof r.show === "function" ? r : null;
+}
+function adsAvailable() {
+    const r = rewarded();
+    try {
+        return !!(r && typeof r.available === "function" && r.available());
+    } catch (e) {
+        return false;
+    }
+}
+let adBusy = false;
+async function watchAd(kind) {
+    const r = rewarded();
+    if (!r || adBusy) return false;
+    adBusy = true;
+    stopClock();
+    let ok = false;
+    try {
+        ok = (await r.show(kind)) === true;
+    } catch (e) {
+        ok = false;
+    }
+    adBusy = false;
+    // a full-screen video hides the page, which pauses the game: carry on where the player was
+    if (game && game.paused) setPaused(false);
+    else startClock();
+    if (!ok) toast(t("ad-none"), "warn");
+    return ok;
+}
+async function watchForHint() {
+    if (!(await watchAd("hint")) || !game || game.won || game.lost) return;
+    game.adHints = (game.adHints || 0) + 1;
+    game.hints++;
+    saveGame();
+    renderHud();
+    hint();
 }
 
 // Works out the next hint without changing anything:
@@ -1049,9 +1115,16 @@ function lose() {
     setTimeout(showOver, 700);
 }
 
+// One way back per game after the 3rd mistake. On the website (and in the app when no video
+// can be shown) it's the free second chance; in the app with videos it's a rewarded video.
+let overByAd = false;
 function showOver() {
     if (!game || !game.lost) return;
-    $("#over-second").hidden = game.second;
+    overByAd = adsAvailable();
+    const btn = $("#over-second");
+    btn.textContent = t(overByAd ? "ad-continue" : "second-chance");
+    btn.disabled = false;
+    btn.hidden = game.second;
     openPopup("#dlg-over");
 }
 
@@ -1063,7 +1136,16 @@ function finishLost() {
     }
 }
 
-$("#over-second").addEventListener("click", () => {
+$("#over-second").addEventListener("click", async (e) => {
+    if (!game || !game.lost) return;
+    if (overByAd) {
+        const btn = e.currentTarget;
+        btn.disabled = true;
+        const ok = await watchAd("continue");
+        btn.disabled = false;
+        if (!ok || !game || !game.lost) return;
+        game.adContinues = (game.adContinues || 0) + 1;
+    }
     game.second = true;
     game.lost = false;
     game.mistakes = MAX_MISTAKES - 1;
@@ -1432,6 +1514,10 @@ function renderSettings() {
         li.querySelector("input").addEventListener("change", (e) => {
             settings[k] = e.target.checked;
             save("settings", settings);
+            if (game && !game.won && !game.relaxed && isRelaxed()) {
+                game.relaxed = true;
+                saveGame();
+            }
             setSound(settings.sound);
             if (k === "sound" && settings.sound) sfx.place();
             if (game) renderAll();
