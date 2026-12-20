@@ -1143,7 +1143,13 @@ $("#over-second").addEventListener("click", async (e) => {
         btn.disabled = true;
         const ok = await watchAd("continue");
         btn.disabled = false;
-        if (!ok || !game || !game.lost) return;
+        if (!game || !game.lost) return;
+        if (!ok) {
+            // no video could be loaded at all: the free second chance, as on the website
+            overByAd = adsAvailable();
+            btn.textContent = t(overByAd ? "ad-continue" : "second-chance");
+            return;
+        }
         game.adContinues = (game.adContinues || 0) + 1;
     }
     game.second = true;
