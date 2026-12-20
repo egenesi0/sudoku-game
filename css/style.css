@@ -610,6 +610,11 @@ html[data-platform] .cell.hl-target .v, html[data-platform] .cell.hl-num .v { co
 }
 .tool.on .tool__badge, #t-hint .tool__badge { background: var(--accent); color: var(--accent-ink); }
 #t-hint.empty .tool__badge { background: var(--line-hi); color: var(--mid); }
+/* out of hints, a video can earn one more */
+#hint-badge.video { display: inline-grid; place-items: center; padding: 0 0.25rem; }
+#hint-badge.video svg { width: 0.95rem; height: 0.95rem; fill: none; stroke: currentColor; stroke-width: 2.2; }
+#hint-badge.video svg path { fill: currentColor; stroke: none; }
+#hint-badge.pop { animation: pop 0.35s var(--spring); }
 
 .numpad { display: grid; grid-template-columns: repeat(9, 1fr); gap: 0.3rem; }
 .num {
@@ -968,8 +973,54 @@ i.pop { animation: pop 0.3s var(--spring); }
    cell's own background and text colour repainted all 81 cells every frame, which made the win lag. */
 .wave::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--accent-hi); opacity: 0; pointer-events: none; animation: wave-flash 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
 @keyframes wave-flash { 35% { opacity: 1; } }
-.wave .v { animation: wave-v 0.6s var(--ease) both; animation-delay: var(--d, 0ms); }
-@keyframes wave-v { 35% { transform: scale(1.18); } }
+.wave .v { animation: wave-v 0.75s var(--ease) both; animation-delay: var(--d, 0ms); }
+.cell:nth-child(odd).wave .v { animation-name: wave-v-alt; }
+/* a little dip, then the number jumps up with a wobble and lands with a bounce */
+@keyframes wave-v {
+    10% { transform: scale(0.9); }
+    32% { transform: translateY(-14%) scale(1.22) rotate(7deg); }
+    55% { transform: translateY(3%) scale(0.96) rotate(-3deg); }
+    75% { transform: scale(1.04) rotate(1deg); }
+}
+@keyframes wave-v-alt {
+    10% { transform: scale(0.9); }
+    32% { transform: translateY(-14%) scale(1.22) rotate(-7deg); }
+    55% { transform: translateY(3%) scale(0.96) rotate(3deg); }
+    75% { transform: scale(1.04) rotate(-1deg); }
+}
+/* the completed unit's frame and its band of light (see unitSheen in game.js) */
+.board { position: relative; }
+.unit-fx {
+    position: absolute;
+    z-index: 2;
+    overflow: hidden;
+    border-radius: 6px;
+    pointer-events: none;
+    box-shadow: inset 0 0 0 2px var(--accent);
+    animation: unit-ring 0.85s var(--ease) both;
+}
+@keyframes unit-ring { 0% { opacity: 0; transform: scale(0.97); } 18% { opacity: 1; } 55% { opacity: 1; transform: scale(1.015); } 100% { opacity: 0; transform: none; } }
+.unit-fx__band {
+    position: absolute;
+    inset: -30% auto -30% 0;
+    width: 30%;
+    background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--accent) 30%, transparent), rgb(255 255 255 / 0.55), color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+    mix-blend-mode: plus-lighter;
+    animation: unit-sweep-x 0.65s cubic-bezier(0.45, 0, 0.3, 1) 0.05s both;
+}
+.unit-fx--box .unit-fx__band { width: 70%; inset: -40% auto -40% 0; rotate: 20deg; }
+.unit-fx--rev .unit-fx__band { animation-direction: reverse; }
+.unit-fx--col .unit-fx__band {
+    inset: 0 -30% auto -30%;
+    width: auto;
+    height: 30%;
+    background: linear-gradient(180deg, transparent, color-mix(in srgb, var(--accent) 30%, transparent), rgb(255 255 255 / 0.55), color-mix(in srgb, var(--accent) 30%, transparent), transparent);
+    animation-name: unit-sweep-y;
+}
+@keyframes unit-sweep-x { from { transform: translateX(-100%); } to { transform: translateX(calc(100% / 0.3)); } }
+@keyframes unit-sweep-y { from { transform: translateY(-100%); } to { transform: translateY(calc(100% / 0.3)); } }
+.unit-fx--box .unit-fx__band { animation-name: unit-sweep-box; }
+@keyframes unit-sweep-box { from { transform: translateX(-100%); } to { transform: translateX(calc(100% / 0.7)); } }
 .hinted .v { animation: hinted 0.9s var(--ease); }
 @keyframes hinted { 0% { transform: scale(0.2) rotate(-30deg); opacity: 0; } 60% { transform: scale(1.25); color: var(--gold); } 100% { transform: none; } }
 @keyframes float-up { from { opacity: 0; transform: translate(-50%, 0); } 20% { opacity: 1; } to { opacity: 0; transform: translate(-50%, -160%); } }

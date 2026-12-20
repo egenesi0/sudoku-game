@@ -186,17 +186,29 @@ $$("dialog").forEach((d) => {
 });
 
 let confirmAction = null;
-function confirmBox(text, okLabel, action) {
+let confirmCancel = null;
+// opts: { cancel: label of the other button (default Cancel), onCancel: called when the box is
+// closed without OK (that button, the backdrop or Escape) }
+function confirmBox(text, okLabel, action, opts = {}) {
     $("#confirm-text").textContent = text;
     $("#confirm-ok").textContent = okLabel;
+    $("#confirm-cancel").textContent = opts.cancel || t("cancel");
     confirmAction = action;
+    confirmCancel = opts.onCancel || null;
     openPopup("#dlg-confirm");
 }
 $("#confirm-ok").addEventListener("click", () => {
+    confirmCancel = null;
     closePopup("#dlg-confirm");
     const a = confirmAction;
     confirmAction = null;
     if (a) a();
+});
+$("#dlg-confirm").addEventListener("close", () => {
+    const c = confirmCancel;
+    confirmCancel = null;
+    confirmAction = null;
+    if (c) c();
 });
 
 // -------------------------------------------
@@ -573,8 +585,20 @@ function renderHud() {
     $("#hud-mistakes").textContent = settings.mistakeLimit ? `${game.mistakes}/${MAX_MISTAKES}` : game.mistakes;
     $("#hud-mistakes-cell").hidden = !settings.autoCheck;
     $("#hud-score").textContent = fmtNum(game.score);
-    setCount($("#hint-badge"), String(game.hints));
-    $("#t-hint").classList.toggle("empty", game.hints <= 0);
+    // out of free hints with a video able to earn one more: a video badge instead of the 0
+    const videoHint = game.hints <= 0 && !game.won && !game.lost && (game.adHints || 0) < AD_HINTS_PER_GAME && adsAvailable();
+    const hb = $("#hint-badge");
+    if (videoHint !== hb.classList.contains("video")) {
+        hb.classList.toggle("video", videoHint);
+        hb.textContent = "";
+        if (videoHint) {
+            hb.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3.5"/><path d="M10 9.2v5.6l4.8-2.8z"/></svg>';
+            animate(hb, "pop");
+        }
+    }
+    if (!videoHint) setCount(hb, String(game.hints));
+    $("#t-hint").classList.toggle("empty", game.hints <= 0 && !videoHint);
+    $("#t-hint").setAttribute("aria-label", videoHint ? t("ad-hint-label") : `${t("hint")} (${game.hints})`);
     $("#t-notes").setAttribute("aria-pressed", String(notesMode));
     $("#t-notes").classList.toggle("on", notesMode);
     $("#notes-badge").textContent = notesMode ? t("on") : t("off");
@@ -736,8 +760,32 @@ function wave(from, units) {
             if (seen.has(j)) continue;
             seen.add(j);
             const dist = Math.max(Math.abs(E.rowOf(j) - fr), Math.abs(E.colOf(j) - fc));
-            animate(cells[j], "wave", dist * 45 + 1);
+            animate(cells[j], "wave", dist * 55 + 1);
         }
+    for (const u of units) unitSheen(u, from);
+}
+
+// A completed row, column or box: its outline lights up and a band of light sweeps along it,
+// away from the number that completed it.
+function unitSheen(u, from) {
+    if (reduceMotion.matches) return;
+    const board = $("#board");
+    const fx = document.createElement("div");
+    const k = u % 9;
+    const r = E.rowOf(from);
+    const c = E.colOf(from);
+    let box;
+    if (u < 9) box = [0, k, 9, 1, "row", c >= 5];
+    else if (u < 18) box = [k, 0, 1, 9, "col", r >= 5];
+    else box = [(k % 3) * 3, Math.floor(k / 3) * 3, 3, 3, "box", (c % 3) + (r % 3) >= 3];
+    const [x, y, w, h, kind, rev] = box;
+    fx.className = `unit-fx unit-fx--${kind}${rev ? " unit-fx--rev" : ""}`;
+    fx.setAttribute("aria-hidden", "true");
+    Object.assign(fx.style, { left: `${(x * 100) / 9}%`, top: `${(y * 100) / 9}%`, width: `${(w * 100) / 9}%`, height: `${(h * 100) / 9}%` });
+    fx.innerHTML = '<span class="unit-fx__band"></span>';
+    board.appendChild(fx);
+    fx.addEventListener("animationend", (e) => e.target === fx && fx.remove());
+    setTimeout(() => fx.remove(), 1500);
 }
 
 function floatScore(i, pts) {
@@ -799,7 +847,7 @@ function hint() {
         animate($("#t-hint"), "nudge");
         if (adsAvailable() && (game.adHints || 0) < AD_HINTS_PER_GAME) {
             const left = AD_HINTS_PER_GAME - (game.adHints || 0);
-            return confirmBox(t("ad-hint-ask", { n: left }), t("ad-watch"), watchForHint);
+            return confirmBox(t("ad-hint-ask", { n: left }), t("yes"), watchForHint, { cancel: t("no") });
         }
         return toast(t("no-hints"));
     }
@@ -1112,19 +1160,45 @@ function lose() {
     stopClock();
     sfx.lose();
     saveGame();
-    setTimeout(showOver, 700);
+    setTimeout(askContinue, 700);
+}
+
+// In the app with videos, the 3rd mistake first asks whether to watch one and carry on. No (or
+// closing the box) shows game over. On the website it's straight to game over.
+function askContinue() {
+    if (!game || !game.lost) return;
+    if (game.second || !adsAvailable()) return showOver();
+    confirmBox(t("ad-continue-ask"), t("yes"), continueByAd, { cancel: t("no"), onCancel: () => showOver(true) });
+}
+async function continueByAd() {
+    if (!game || !game.lost) return;
+    const ok = await watchAd("continue");
+    if (!game || !game.lost) return;
+    // no video could be shown: game over, which then offers the free second chance
+    if (!ok) return showOver();
+    game.adContinues = (game.adContinues || 0) + 1;
+    takeSecondChance();
+}
+function takeSecondChance() {
+    game.second = true;
+    game.lost = false;
+    game.mistakes = MAX_MISTAKES - 1;
+    saveGame();
+    renderAll();
+    startClock();
 }
 
 // One way back per game after the 3rd mistake. On the website (and in the app when no video
 // can be shown) it's the free second chance; in the app with videos it's a rewarded video.
 let overByAd = false;
-function showOver() {
+// declined: the player said no to the video, so there's no way back on this screen
+function showOver(declined = false) {
     if (!game || !game.lost) return;
     overByAd = adsAvailable();
     const btn = $("#over-second");
     btn.textContent = t(overByAd ? "ad-continue" : "second-chance");
     btn.disabled = false;
-    btn.hidden = game.second;
+    btn.hidden = game.second || declined;
     openPopup("#dlg-over");
 }
 
@@ -1152,12 +1226,8 @@ $("#over-second").addEventListener("click", async (e) => {
         }
         game.adContinues = (game.adContinues || 0) + 1;
     }
-    game.second = true;
-    game.lost = false;
-    game.mistakes = MAX_MISTAKES - 1;
-    saveGame();
     closePopup("#dlg-over");
-    renderAll();
+    takeSecondChance();
 });
 $("#over-new").addEventListener("click", () => {
     const lv = game.level;
